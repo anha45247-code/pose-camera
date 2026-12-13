@@ -1,0 +1,275 @@
+<!doctype html><html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>AI Pose Camera</title><link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon-192.png">
+<style>
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;overflow:hidden}
+body{background:#000;color:#fff;font:600 13px system-ui;display:flex;flex-direction:column;height:100dvh;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+#stage{flex:1;min-height:0;position:relative;overflow:hidden;border-radius:18px;touch-action:none}
+video,#c{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#ref{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain;display:none;opacity:.8;pointer-events:none}
+button{border:0;color:inherit;font:inherit;background:#0000008c;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-radius:99px;min-width:42px;height:42px;padding:0 12px}
+button.on{background:#ffcf4a;color:#111}
+.top{position:absolute;top:10px;left:10px;right:10px;display:flex;gap:8px}.top #cam{margin-left:auto}
+#msg{position:absolute;top:62px;left:50%;transform:translateX(-50%);width:max-content;max-width:90%;background:#0000008c;padding:7px 14px;border-radius:99px;text-align:center}
+#msg:empty{display:none}
+#tools{position:absolute;bottom:62px;left:12px;right:12px;display:none;gap:8px;align-items:center}
+input[type=range]{flex:1;accent-color:#ffcf4a}
+#zoom{position:absolute;bottom:10px;left:0;right:0;display:flex;justify-content:center;gap:6px}
+#size{display:none}#frame{position:absolute;display:none;border:1px solid #fff9;box-shadow:0 0 0 2000px #000a;pointer-events:none}
+#count{position:absolute;inset:0;display:grid;place-items:center;font-size:110px;pointer-events:none}
+nav,#strip{display:flex;gap:8px;overflow-x:auto;padding:8px 12px 0;flex:none}
+nav button{background:none;height:30px;color:#999;white-space:nowrap}nav button.on{background:none;color:#ffcf4a}
+#ref{filter:drop-shadow(0 0 2px #000)}
+#strip>*{flex:none;width:54px;height:70px;padding:2px;border-radius:12px;background:#1c1c1e;border:2px solid transparent;display:grid;place-items:center}
+#strip img{width:100%;height:100%;object-fit:contain}#strip .on{border-color:#ffcf4a}
+footer{display:flex;justify-content:space-between;align-items:center;padding:10px 28px;flex:none}
+#shot{width:72px;height:72px;border-radius:50%;background:#fff;box-shadow:inset 0 0 0 4px #000,0 0 0 3px #fff}
+#last{width:48px;height:48px;border-radius:12px;background:#1c1c1e;object-fit:cover}
+#file{display:none}
+.top button{padding:0 9px}
+#series{position:absolute;bottom:112px;left:0;right:0;display:none;justify-content:center;gap:8px}
+#gal{position:fixed;inset:0;background:#000;z-index:5;display:none;flex-direction:column;gap:8px;padding:calc(env(safe-area-inset-top) + 10px) 10px calc(env(safe-area-inset-bottom) + 10px)}
+.row{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+#grd{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(3,1fr);gap:4px;align-content:start}
+#grd img{width:100%;aspect-ratio:3/4;object-fit:cover}
+#big{flex:1;min-height:0;object-fit:contain;display:none}
+</style></head><body>
+<div id="stage"><video id="v" playsinline muted autoplay></video><canvas id="c"></canvas><img id="ref" alt=""><div id="frame"></div>
+<div class="top"><button id="timer">⏱</button><button id="grid">▦</button><button id="bone">AI</button><button id="angle">📐</button><button id="voice">🔇</button><button id="cam" aria-label="Đổi camera">⟲</button></div>
+<div id="msg">Đang mở camera…</div>
+<div id="tools"><input id="op" type="range" min="10" max="100" value="80" aria-label="Độ rõ"><input id="size" type="range" min="40" max="180" value="100" aria-label="Cỡ mẫu"><button id="flip">↔</button><button id="close">✕</button></div>
+<div id="series"><button id="redo">Chụp lại</button><button id="next" class="on"></button><button id="stop">Dừng bộ</button></div><div id="zoom"></div><div id="count"></div></div>
+<nav id="tabs"></nav><div id="strip"></div>
+<footer><img id="last" alt="Ảnh vừa chụp"><button id="shot" aria-label="Chụp"></button><button id="add">+ Ảnh</button></footer>
+<div id="gal"><div class="row"><button id="gback">‹ Đóng</button><button id="favs">♥ Yêu thích</button></div><div id="grd"></div><img id="big" alt=""><div class="row" id="acts" hidden><button id="share">Lưu / Chia sẻ</button><button id="fav">♥</button><button id="del">Xóa</button></div></div>
+<input id="file" type="file" accept="image/*">
+<script type="module">
+const $=id=>document.getElementById(id),v=$('v'),c=$('c'),g=c.getContext('2d'),ref=$('ref');
+let facing='environment',grid=false,bone=false,delay=0,z=1,flip=1,x=0,y=0,pose=null,L=null,busy=false,note='',last='',hold=0,tab='Đứng',cur=null,voice=false,said=0,angle=0,beta=null,roll=0,series=null,step=0,db=null,item=null,onlyFav=false;
+const dbOp=(st,mode,fn)=>new Promise((ok,no)=>{if(!db)return ok();const q=fn(db.transaction(st,mode).objectStore(st));q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});
+const IDX=[0,12,11,14,13,16,15,24,23,26,25,28,27];
+const joints=s=>{const n=s.match(/\d+/g).map(Number),o=[];IDX.forEach((id,i)=>o[id]={u:n[i*2]/200,v:n[i*2+1]/400});return o};
+
+// Dáng mẫu: đầu, vai T/P, khuỷu T/P, tay T/P, hông T/P, gối T/P, chân T/P
+function figure(s){
+  const p=s.match(/\d+/g).map(Number),o=document.createElement('canvas');o.width=400;o.height=800;
+  const q=o.getContext('2d');q.scale(2,2);q.lineCap=q.lineJoin='round';
+  const P=i=>[p[i*2],p[i*2+1]];
+  const draw=extra=>{
+    const line=(ids,w)=>{q.lineWidth=w+extra;q.beginPath();ids.forEach((i,n)=>q[n?'lineTo':'moveTo'](...P(i)));q.stroke()};
+    line([1,3,5],14);line([2,4,6],14);line([7,9,11],19);line([8,10,12],19);
+    line([1,2,8,7,1],18);q.beginPath();q.moveTo(...P(1));q.lineTo(...P(2));q.lineTo(...P(8));q.lineTo(...P(7));q.fill();
+    q.beginPath();q.arc(p[0],p[1],22+extra/2,0,7);q.fill();
+  };
+  q.strokeStyle=q.fillStyle='#fff';draw(5);q.globalCompositeOperation='destination-out';draw(0);
+  return o.toDataURL();
+}
+const list=[
+ ['Đứng','100 45 75 90 125 90 62 145 138 145 58 195 142 195 85 195 115 195 82 280 118 280 80 370 120 370'],
+ ['Đứng','105 45 76 92 126 88 45 135 145 140 80 180 150 195 85 195 118 192 82 282 135 275 78 372 125 370'],
+ ['Đứng','95 48 72 94 122 90 55 145 155 80 62 195 160 30 82 196 112 196 80 282 116 282 76 372 120 370'],
+ ['Đi bộ','105 45 82 90 128 92 62 140 148 138 72 185 140 188 90 192 118 194 62 275 135 278 40 355 145 370'],
+ ['Ngồi','90 105 68 150 116 150 58 205 125 205 100 240 140 238 78 250 108 250 145 255 160 268 140 345 165 355'],
+ ['Du lịch','100 50 76 95 124 95 45 70 155 70 18 40 182 40 85 198 115 198 72 282 128 282 60 372 140 372'],
+ ['Du lịch','100 60 76 105 124 105 50 70 150 70 75 30 125 30 85 205 115 205 85 290 135 270 85 378 115 320']
+].map(([t,s])=>({t,src:figure(s),pts:joints(s)}));
+
+function place(){const k=$('size').value/100;ref.style.transform=`translate(${x}px,${y}px) scale(${flip*k},${k})`}
+// Khung cùng tỷ lệ với ảnh mẫu (tính theo phần của màn hình camera)
+function frame(){
+  if(cur?.t!=='Của tôi'||!ref.naturalWidth){$('frame').style.display='none';return null}
+  const sw=$('stage').clientWidth,sh=$('stage').clientHeight,k=Math.min(sw/ref.naturalWidth,sh/ref.naturalHeight),w=ref.naturalWidth*k/sw,h=ref.naturalHeight*k/sh,f={x:(1-w)/2,y:(1-h)/2,w,h};
+  Object.assign($('frame').style,{display:'block',left:f.x*100+'%',top:f.y*100+'%',width:w*100+'%',height:h*100+'%'});return f;
+}
+ref.onload=()=>frame();
+function choose(m){cur=m||null;ref.src=m?m.src:'';ref.style.display=m?'block':'none';$('tools').style.display=m?'flex':'none';x=y=0;flip=1;place();frame();render()}
+function button(parent,text,on,fn){const b=document.createElement('button');b.textContent=text;b.className=on?'on':'';b.onclick=fn;parent.append(b);return b}
+function render(){
+  $('tabs').replaceChildren();$('strip').replaceChildren();
+  for(const t of['Đứng','Đi bộ','Ngồi','Du lịch','Của tôi'])button($('tabs'),t,t===tab,()=>{tab=t;render()});
+  for(const m of list.filter(m=>m.t===tab&&m.src)){
+    const b=button($('strip'),'',ref.getAttribute('src')===m.src,()=>choose(m)),i=new Image();i.src=m.src;i.alt='Dáng '+m.t;b.append(i);
+  }
+  if(tab==='Của tôi'){button($('strip'),'+',false,()=>$('file').click());
+    if(cur?.id)button($('strip'),'Xóa mẫu',false,async()=>{await dbOp('r','readwrite',o=>o.delete(cur.id));list.splice(list.indexOf(cur),1);choose()})}
+  button($('strip'),'▶ Chụp bộ',false,()=>{const own=list.filter(m=>m.t==='Của tôi'&&m.src);series=own.length>1?own:list.slice(0,5);step=0;tab=series[0].t;choose(series[0])});
+}
+for(const n of[1,1.5,2,3])button($('zoom'),n+'×',n===1,e=>{z=n;[...$('zoom').children].forEach(b=>b.classList.toggle('on',b===e.target));mirror()});
+function mirror(){v.style.transform=c.style.transform=`scale(${facing==='user'?-z:z},${z})`}
+
+async function start(){
+  v.srcObject?.getTracks().forEach(t=>t.stop());
+  try{
+    v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1920},height:{ideal:1440}}});
+    await v.play();mirror();note='';
+  }catch(e){note='Không mở được camera. Hãy cấp quyền camera.';$('msg').textContent=note}
+}
+async function loadAI(){
+  try{
+    const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14',m=await import(base+'/vision_bundle.mjs');
+    pose=await m.PoseLandmarker.createFromOptions(await m.FilesetResolver.forVisionTasks(base+'/wasm'),{
+      baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task'},runningMode:'VIDEO',numPoses:1});
+    L=m.PoseLandmarker.POSE_CONNECTIONS;vision=m;
+  }catch(e){note='Không tải được AI. Camera vẫn dùng được.'}
+}
+// Vùng ảnh đang nhìn thấy trên màn hình
+function view(){const W=v.videoWidth,H=v.videoHeight,s=Math.max($('stage').clientWidth/W,$('stage').clientHeight/H)*z,w=$('stage').clientWidth/s,h=$('stage').clientHeight/s;return{x:(W-w)/2,y:(H-h)/2,w,h}}
+const LIMBS=[[11,13,'tay trái'],[13,15,'tay trái'],[12,14,'tay phải'],[14,16,'tay phải'],[23,25,'chân trái'],[25,27,'chân trái'],[24,26,'chân phải'],[26,28,'chân phải']];
+const swap=i=>i<11?i:i%2?i+1:i-1;
+function level(){
+  if(roll>6)return 'Máy đang nghiêng, giữ thẳng lại';
+  if(angle&&beta!==null){const d=beta-[90,65,110][angle-1];if(d>8)return 'Chúc máy xuống';if(d<-8)return 'Ngửa máy lên'}
+}
+function check(p){
+  const tilt=level();if(tilt)return tilt;
+  if(!p)return 'Đưa người vào khung hình';
+  const sw=$('stage').clientWidth,sh=$('stage').clientHeight,r=view(),front=facing==='user';
+  const live=p.map(q=>{const X=(q.x*v.videoWidth-r.x)/r.w*sw;return{x:front?sw-X:X,y:(q.y*v.videoHeight-r.y)/r.h*sh,ok:q.visibility>.5}});
+  if(!cur?.pts||!ref.naturalWidth){
+    if(live[0].y-((live[11].y+live[12].y)/2-live[0].y)*.7<sh*.02)return 'Đầu sát mép trên';
+    if([27,28].some(i=>!live[i].ok||live[i].y>sh*.98))return 'Chưa thấy đủ chân';
+    return '✓ Sẵn sàng chụp';
+  }
+  const nw=ref.naturalWidth,nh=ref.naturalHeight,s=Math.min(sw/nw,sh/nh),k=$('size').value/100,T=[],P=[];
+  cur.pts.forEach((q,i)=>{if(q&&(q.vis??1)>.5)T[flip<0?swap(i):i]={x:sw/2+x+flip*k*(q.u-.5)*nw*s,y:sh/2+y+k*(q.v-.5)*nh*s}});
+  live.forEach((q,i)=>{if(q.ok)P[front?swap(i):i]={...q,real:i}});
+  const ids=IDX.filter(i=>T[i]&&P[i]);if(ids.length<3)return 'Cần thấy rõ người hơn';
+  const box=a=>{const xs=ids.map(i=>a[i].x),ys=ids.map(i=>a[i].y),h=Math.max(...ys)-Math.min(...ys);return{x:(Math.max(...xs)+Math.min(...xs))/2,y:(Math.max(...ys)+Math.min(...ys))/2,h}};
+  const a=box(P),b=box(T),h=a.h/b.h,dx=(a.x-b.x)/sw,dy=(a.y-b.y)/sh;
+  if(h>1.15)return 'Lùi ra xa';
+  if(h<.87)return 'Lại gần hơn';
+  if(Math.abs(dx)>.07)return (front?'Nhích người sang ':'Đưa máy sang ')+((dx>0)!==front?'phải':'trái');
+  if(Math.abs(dy)>.07)return dy<0?'Nâng máy lên':'Hạ máy xuống';
+  let sum=0,n=0,worst=0,name='';
+  for(const[i,j,label]of LIMBS){if(!(T[i]&&T[j]&&P[i]&&P[j]))continue;
+    const ang=o=>Math.atan2(o[j].y-o[i].y,o[j].x-o[i].x)*180/Math.PI;
+    let d=Math.abs(ang(T)-ang(P));if(d>180)d=360-d;sum+=d;n++;
+    if(d>worst){worst=d;name=front?label.replace(/trái|phải/,w=>w==='trái'?'phải':'trái'):label}}
+  if(!n)return '✓ Đúng vị trí';
+  const score=Math.max(0,Math.round(100-sum/n/.9));
+  return (worst>25?'Chỉnh '+name:'✓ Gần khớp, sẵn sàng chụp')+' · '+score+'%';
+}
+function toast(text){$('msg').textContent=text;mute=performance.now()+3000;last=''}
+// Đọc khớp người trong ảnh mẫu rồi vẽ thành nét trắng
+let ts=0;const nextTs=()=>ts=Math.max(ts+1,performance.now());
+let vision=null,seg=null;
+async function trace(img,p,W,H){
+  const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+  seg??=await vision.ImageSegmenter.createFromOptions(await vision.FilesetResolver.forVisionTasks(base+'/wasm'),{
+    baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite',delegate:'CPU'},
+    runningMode:'IMAGE',outputCategoryMask:true,outputConfidenceMasks:false});
+  const ok=p.filter(v=>v.visibility>.3),xs=ok.map(v=>v.x*W),ys=ok.map(v=>v.y*H),pad=(Math.max(...ys)-Math.min(...ys))*.2;
+  const x0=Math.max(0,Math.floor(Math.min(...xs)-pad)),y0=Math.max(0,Math.floor(Math.min(...ys)-pad));
+  const c=document.createElement('canvas');c.width=Math.min(W,Math.ceil(Math.max(...xs)+pad))-x0;c.height=Math.min(H,Math.ceil(Math.max(...ys)+pad))-y0;
+  c.getContext('2d').drawImage(img,x0,y0,c.width,c.height,0,0,c.width,c.height);
+  const res=seg.segment(c),mask=res.categoryMask,a=mask.getAsUint8Array().slice(),w=mask.width,h=mask.height;res.close?.();
+  const e=document.createElement('canvas');e.width=w;e.height=h;const q=e.getContext('2d');q.fillStyle='#fff';
+  const t=Math.max(2,Math.round(Math.max(W,H)/320));let n=0;
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const v=a[y*w+x];if(v)n++;if((x+1<w&&a[y*w+x+1]!==v)||(y+1<h&&a[(y+1)*w+x]!==v))q.fillRect(x,y,t,t)}
+  if(n<w*h*.03)throw 0;
+  const out=document.createElement('canvas');out.width=W;out.height=H;out.getContext('2d').drawImage(e,x0,y0,c.width,c.height);return out;
+}
+async function convert(m){
+  const url=URL.createObjectURL(m.file),i=new Image();await new Promise((ok,no)=>{i.onload=ok;i.onerror=no;i.src=url});URL.revokeObjectURL(url);
+  const k=Math.min(1,800/Math.max(i.naturalWidth,i.naturalHeight)),o=document.createElement('canvas');
+  const W=o.width=Math.round(i.naturalWidth*k),H=o.height=Math.round(i.naturalHeight*k),q=o.getContext('2d');q.drawImage(i,0,0,W,H);
+  pose.detectForVideo(o,nextTs());const p=pose.detectForVideo(o,nextTs()).landmarks[0];
+  if(!p)return false;
+  const line=await trace(o,p,W,H).catch(()=>null);
+  const P=n=>[p[n].x*W,p[n].y*H],seen=n=>p[n].visibility>.4,sw=Math.max(Math.hypot(P(11)[0]-P(12)[0],P(11)[1]-P(12)[1]),H*.08);
+  const draw=extra=>{
+    const line=(ids,w)=>{q.lineWidth=w*sw+extra;q.beginPath();let on=false;for(const n of ids){if(!seen(n)){on=false;continue}q[on?'lineTo':'moveTo'](...P(n));on=true}q.stroke()};
+    line([11,13,15],.22);line([12,14,16],.22);line([23,25,27],.32);line([24,26,28],.32);
+    q.beginPath();[11,12,24,23].forEach((n,x)=>q[x?'lineTo':'moveTo'](...P(n)));q.closePath();q.fill();q.lineWidth=.2*sw+extra;q.stroke();
+    q.beginPath();q.arc(...P(0),.33*sw+extra/2,0,7);q.fill();
+  };
+  q.clearRect(0,0,W,H);q.lineCap=q.lineJoin='round';q.strokeStyle=q.fillStyle='#fff';
+  if(line)q.drawImage(line,0,0);else{draw(Math.max(5,W/90));q.globalCompositeOperation='destination-out';draw(0)}
+  m.simple=!line;
+  m.src=o.toDataURL();m.pts=p.map(v=>({u:v.x,v:v.y,vis:v.visibility}));
+  try{const rec={line:m.src,pts:m.pts};if(m.id)rec.id=m.id;const id=await dbOp('r','readwrite',st=>st.put(rec));if(id)m.id=id}catch(e){}
+  return true;
+}
+let analyzing=false,mute=0;
+let t0=0;
+function loop(t){
+  requestAnimationFrame(loop);
+  if(!v.videoWidth||t-t0<80)return;t0=t;
+  const W=v.videoWidth,H=v.videoHeight;if(c.width!==W||c.height!==H){c.width=W;c.height=H}
+  g.clearRect(0,0,W,H);const r=view(),k=r.w/400;
+  if(grid){g.strokeStyle='#fff7';g.lineWidth=k;g.beginPath();for(const i of[1,2]){g.moveTo(r.x+r.w*i/3,r.y);g.lineTo(r.x+r.w*i/3,r.y+r.h);g.moveTo(r.x,r.y+r.h*i/3);g.lineTo(r.x+r.w,r.y+r.h*i/3)}g.stroke()}
+  if(!pose){$('msg').textContent=note||'Đang tải AI…';return}
+  if(analyzing)return;
+  const todo=list.find(m=>m.file);
+  if(todo){analyzing=true;toast('Đang tách dáng từ ảnh…');
+    convert(todo).then(ok=>{if(!ok)throw 0;delete todo.file;tab=todo.t;choose(todo);toast(todo.simple?'Không tách được viền, đang dùng nét đơn giản':'Đã tạo nét dáng')})
+    .catch(()=>{list.splice(list.indexOf(todo),1);if(todo.id)dbOp('r','readwrite',o=>o.delete(todo.id));toast('Không tách được dáng. Chọn ảnh thấy rõ cả người.');render()}).finally(()=>analyzing=false);return}
+  const p=pose.detectForVideo(v,nextTs()).landmarks[0];
+  if(p&&bone){g.strokeStyle='#ffcf4a';g.lineWidth=2*k;g.beginPath();for(const{start,end}of L){g.moveTo(p[start].x*W,p[start].y*H);g.lineTo(p[end].x*W,p[end].y*H)}g.stroke()}
+  const m=check(p);if(t<mute)return;const key=m.split(' ·')[0];if(key!==last){last=key;hold=0}else if(++hold>=5){$('msg').textContent=m;
+    if(voice&&$('msg').dataset.said!==key&&t-said>3000){$('msg').dataset.said=key;said=t;say(key.replace('✓',''))}}
+}
+async function save(){
+  let r=view();const f=frame();if(f)r={x:r.x+f.x*r.w,y:r.y+f.y*r.h,w:f.w*r.w,h:f.h*r.h};
+  const o=document.createElement('canvas');o.width=r.w;o.height=r.h;const q=o.getContext('2d');
+  if(facing==='user'){q.translate(o.width,0);q.scale(-1,1)}
+  q.drawImage(v,r.x,r.y,r.w,r.h,0,0,o.width,o.height);
+  const blob=await new Promise(f=>o.toBlob(f,'image/jpeg',.92));
+  $('last').src=URL.createObjectURL(blob);item={blob,time:Date.now(),fav:0};
+  if(db)item.id=await dbOp('p','readwrite',s=>s.add(item));else await share(blob);
+}
+async function share(blob){
+  const file=new File([blob],`pose_${Date.now()}.jpg`,{type:'image/jpeg'});
+  if(navigator.canShare?.({files:[file]}))return navigator.share({files:[file]});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=file.name;a.click();
+}
+function say(text){speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang='vi-VN';speechSynthesis.speak(u)}
+async function gallery(){
+  $('gal').style.display='flex';$('grd').style.display='grid';$('big').style.display='none';$('acts').hidden=true;item=null;
+  const all=(await dbOp('p','readonly',o=>o.getAll()))||[];
+  $('grd').replaceChildren(...all.reverse().filter(a=>!onlyFav||a.fav).map(a=>{const i=new Image();i.src=URL.createObjectURL(a.blob);i.alt='Ảnh đã chụp';
+    i.onclick=()=>{item=a;$('big').src=i.src;$('big').style.display='block';$('grd').style.display='none';$('acts').hidden=false;$('fav').className=a.fav?'on':''};return i}));
+}
+function endSeries(){series=null;$('series').style.display='none'}
+$('last').onclick=gallery;
+$('gback').onclick=()=>item&&$('big').style.display!=='none'?gallery():$('gal').style.display='none';
+$('favs').onclick=()=>{onlyFav=!onlyFav;$('favs').className=onlyFav?'on':'';gallery()};
+$('share').onclick=()=>share(item.blob).catch(()=>{});
+$('fav').onclick=async()=>{item.fav=item.fav?0:1;$('fav').className=item.fav?'on':'';await dbOp('p','readwrite',o=>o.put(item))};
+$('del').onclick=async e=>{if(e.target.textContent==='Xóa'){e.target.textContent='Bấm lần nữa để xóa';return}e.target.textContent='Xóa';await dbOp('p','readwrite',o=>o.delete(item.id));gallery()};
+$('redo').onclick=()=>$('series').style.display='none';
+$('stop').onclick=endSeries;
+$('next').onclick=()=>{$('series').style.display='none';if(++step<series.length){tab=series[step].t;choose(series[step])}else{endSeries();gallery()}};
+$('voice').onclick=e=>{voice=!voice;e.target.textContent=voice?'🔊':'🔇';if(voice)say('Đã bật giọng nói')};
+$('angle').onclick=async e=>{
+  if(!angle){try{await DeviceOrientationEvent.requestPermission?.();await DeviceMotionEvent.requestPermission?.()}catch(x){}}
+  angle=(angle+1)%4;e.target.textContent=['📐','Ngang','Từ trên','Từ dưới'][angle];
+};
+addEventListener('deviceorientation',e=>beta=e.beta);
+addEventListener('devicemotion',e=>{const a=e.accelerationIncludingGravity;if(a?.y!=null&&Math.hypot(a.x,a.y)>5)roll=Math.atan2(Math.abs(a.x),Math.abs(a.y))*180/Math.PI});
+$('shot').onclick=async()=>{
+  if(busy||!v.videoWidth)return;busy=true;
+  for(let s=delay;s>0;s--){$('count').textContent=s;await new Promise(r=>setTimeout(r,1000))}
+  $('count').textContent='';try{await save();if(series){$('next').textContent=`Dáng tiếp ${step+1}/${series.length} ▶`;$('series').style.display='flex'}}catch(e){}busy=false;
+};
+$('timer').onclick=e=>{delay={0:3,3:5,5:10,10:0}[delay];e.target.textContent=delay?delay+'s':'⏱';e.target.classList.toggle('on',!!delay)};
+$('grid').onclick=e=>{grid=!grid;e.target.classList.toggle('on',grid)};
+$('bone').onclick=e=>{bone=!bone;e.target.classList.toggle('on',bone)};
+$('cam').onclick=()=>{facing=facing==='user'?'environment':'user';start()};
+$('flip').onclick=()=>{flip*=-1;place()};$('close').onclick=()=>{endSeries();choose()};
+$('size').oninput=place;$('op').oninput=e=>ref.style.opacity=e.target.value/100;
+$('add').onclick=()=>$('file').click();
+$('file').onchange=e=>{const f=e.target.files[0];if(!f)return;list.push({t:'Của tôi',file:f});tab='Của tôi';render();toast(pose?'Đang tách dáng từ ảnh…':'Đang tải AI, đợi một chút…');e.target.value='';start()};
+let drag=null;
+ref.draggable=false;
+$('stage').onpointerdown=e=>{if(0)drag=[e.clientX-x,e.clientY-y]};
+$('stage').onpointermove=e=>{if(drag){x=e.clientX-drag[0];y=e.clientY-drag[1];place()}};
+window.onpointerup=window.onpointercancel=()=>drag=null;
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+try{db=await new Promise((ok,no)=>{const q=indexedDB.open('pose',1);q.onupgradeneeded=()=>['p','r'].forEach(n=>q.result.createObjectStore(n,{keyPath:'id',autoIncrement:true}));q.onsuccess=()=>ok(q.result);q.onerror=no});
+  for(const a of await dbOp('r','readonly',o=>o.getAll()))list.push(a.line?{t:'Của tôi',id:a.id,src:a.line,pts:a.pts}:{t:'Của tôi',id:a.id,file:a.blob})}catch(e){}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)start()});
+render();start();loadAI();requestAnimationFrame(loop);
+</script></body></html>
